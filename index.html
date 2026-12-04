@@ -4,7 +4,29 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SCANNER // 条码识别终端</title>
-<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js"></script>
+<script>
+/* ZXing 多源容错加载：主源失败自动切备用源，全部失败降级到原生 BarcodeDetector */
+(function(){
+  var SRC=[
+    'https://cdn.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js',
+    'https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/zxing-js/0.20.0/index.min.js',
+    'https://fastly.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js'
+  ];
+  var i=0, done=false;
+  window.ZXING_READY=false;
+  function next(){
+    if(done) return;
+    if(i>=SRC.length){ window.ZXING_READY=false; window.dispatchEvent(new Event('zxingfail')); return; }
+    var s=document.createElement('script');
+    s.src=SRC[i++];
+    s.onload=function(){ if(window.ZXing){ window.ZXING_READY=true; window.dispatchEvent(new Event('zxingok')); } else next(); };
+    s.onerror=next;
+    document.head.appendChild(s);
+  }
+  next();
+})();
+</script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
@@ -224,6 +246,7 @@ body{user-select:none}
 const $ = id => document.getElementById(id);
 const video=$('video'), mask=$('mask'), res=$('res'), val=$('val'), fmt=$('fmt'), meta=$('meta');
 let codeReader=null, stream=null, facing='environment', scanning=false, paused=false, lastCode='', lastAt=0, torchOn=false;
+let rafId=null, cv=null, cvx=null, useCanvas=true, camReady=false;
 
 /* ---- 提示音 ---- */
 let actx=null;
@@ -262,12 +285,19 @@ async function startCamera(prefer){
   if(prefer) facing=prefer;
   try{
     status('REQUESTING PERMISSION…');
-    stream=await navigator.mediaDevices.getUserMedia({
-      video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},
-      audio:false
-    });
+    try{
+      stream=await Promise.race([
+        navigator.mediaDevices.getUserMedia({video:{facingMode:facing==='user'?'user':'environment',width:{ideal:1280},height:{ideal:720}},audio:false}),
+        new Promise((_,rej)=>setTimeout(()=>rej(new DOMException('timeout','TimeoutError')),12000))
+      ]);
+    }catch(e1){
+      // 降级：只指定 facingMode，再不行就完全不约束
+      try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing==='user'?true:{exact:'environment'}}}); }
+      catch(e2){ stream=await navigator.mediaDevices.getUserMedia({video:true}); }
+    }
     video.srcObject=stream;
-    await video.play();
+    try{ await video.play(); }catch(e){}
+    try{ await new Promise(r=>setTimeout(r,120)); await video.play(); }catch(e){}
     video.classList.add('on');
     mask.classList.add('hide');
     $('torch').classList.remove('off');
@@ -296,14 +326,40 @@ function stopCamera(){
 
 /* ================= 识别循环 ================= */
 function decodeLoop(){
-  if(!scanning||paused) return;
-  if(codeReader&&video.readyState>=2){
-    try{
-      const r=codeReader.decodeFromVideoElement(video);
-      if(r&&r.text) onResult(r.text,r.format);
-    }catch(e){}
-  }
-  requestAnimationFrame(decodeLoop);
+  if(!scanning||paused){ rafId=null; return; }
+  let got=null;
+  try{
+    if(NATIVE_DETECTOR && video.readyState>=2){
+      const arr=NATIVE_DETECTOR.detect(video);
+      if(arr&&arr.length) got={text:arr[0].rawValue,format:arr[0].format||''};
+    }
+    if(!got && codeReader && video.readyState>=2){
+      // 周期性把视频帧画到 canvas 做灰度增强，抗弱光/低对比
+      if(useCanvas && video.videoWidth>0){
+        try{
+          if(!cv){ cv=document.createElement('canvas'); cvx=cv.getContext('2d',{willReadFrequently:true}); }
+          const w=cv.width=video.videoWidth, h=cv.height=video.videoHeight;
+          cvx.filter='grayscale(1) contrast(1.5)';
+          cvx.drawImage(video,0,0,w,h);
+          const r=codeReader.decodeFromCanvas(cv);
+          if(r&&r.text) got=r;
+        }catch(e){}
+      }
+      if(!got){
+        try{ const r=codeReader.decodeFromVideoElement(video); if(r&&r.text) got=r; }catch(e){}
+      }
+    }
+  }catch(e){}
+  if(got&&got.text) onResult(got.text,got.format);
+  rafId=requestAnimationFrame(decodeLoop);
+}
+
+/* 原生 BarcodeDetector（Android Chrome / 新版 Edge 支持，速度快且准） */
+let NATIVE_DETECTOR=null;
+if('BarcodeDetector' in window){
+  try{
+    NATIVE_DETECTOR=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','codabar','itf','qr_code','data_matrix','pdf417']});
+  }catch(e){ NATIVE_DETECTOR=null; }
 }
 
 /* ---- 识别成功 ---- */
@@ -311,7 +367,7 @@ function onResult(text,format){
   const now=Date.now();
   if(text===lastCode&&now-lastAt<2500) return;
   lastCode=text; lastAt=now;
-  scanning=false;
+  scanning=false; unlocked=false;
   beep(true); buzz(35); flashScreen();
   $('frame').classList.add('hit');
   setTimeout(()=>$('frame').classList.remove('hit'),700);
@@ -406,7 +462,9 @@ $('pick').onclick=()=>$('file').click();
 $('file').onchange=e=>{
   const f=e.target.files[0]; if(!f) return;
   const img=new Image();
-  img.onload=()=>{
+  img.onload=async()=>{
+    status('DECODING…');
+    await new Promise(r=>setTimeout(r,30));
     const r=decodeImage(img);
     if(r){ onResult(r.text,r.format); }
     else{ beep(false); toast('未识别到条码'); status('NO CODE FOUND',true); setTimeout(()=>status(paused?'PAUSED':'SCANNING…',paused),1600); }
@@ -415,30 +473,61 @@ $('file').onchange=e=>{
   img.src=URL.createObjectURL(f);
 };
 function decodeImage(img){
-  try{
-    const reader=new ZXing.BrowserMultiFormatReader();
-    const c=document.createElement('canvas');
-    const s=Math.max(1,2400/Math.max(img.width,img.height));
-    c.width=img.width*s; c.height=img.height*s;
-    const ctx=c.getContext('2d');
-    ctx.filter='grayscale(1) contrast(1.4)';
-    ctx.drawImage(img,0,0,c.width,c.height);
-    const hints=new Map();
-    hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
-    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
-      ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,
-      ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.CODABAR,
-      ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417
-    ]);
-    reader.setHints(hints);
-    const res=reader.decodeFromImageElement(c);
-    if(res) return res;
-    // 二值化再试一次
-    const d=ctx.getImageData(0,0,c.width,c.height),p=d.data;
-    for(let i=0;i<p.length;i+=4){ const g=p[i]>140&&p[i+1]>140&&p[i+2]>140?255:0; p[i]=p[i+1]=p[i+2]=g; }
-    ctx.putImageData(d,0,0);
-    return reader.decodeFromImageElement(c);
-  }catch(e){ return null; }
+  const F=[ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,
+    ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.CODABAR,
+    ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417];
+  function mkReader(hard){
+    try{
+      const r=new ZXing.BrowserMultiFormatReader();
+      const h=new Map();
+      h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,F);
+      if(hard) h.set(ZXing.DecodeHintType.TRY_HARDER,true);
+      r.setHints(h); return r;
+    }catch(e){ return null; }
+  }
+  function tryCanvas(c,reader){
+    if(!reader) return null;
+    try{ const r=reader.decodeFromCanvas(c); if(r&&r.text) return r; }catch(e){}
+    return null;
+  }
+  // 原生引擎先试（快）
+  if(NATIVE_DETECTOR){
+    try{ const a=NATIVE_DETECTOR.detect(img); if(a&&a.length) return {text:a[0].rawValue,format:a[0].format||''}; }catch(e){}
+  }
+  const reader=mkReader(true), reader2=mkReader(false);
+  const base=Math.max(img.width,img.height);
+  const scales=[1, 2, 3, 4, 1.5, 2400/base, 1200/base, 800/base].filter(v=>v>0&&v<=8);
+  const modes=[
+    function(c,x,w,h){ x.filter='grayscale(1) contrast(1.5)'; x.drawImage(img,0,0,w,h); },
+    function(c,x,w,h){ x.filter='grayscale(1) contrast(2.2) brightness(1.1)'; x.drawImage(img,0,0,w,h); },
+    function(c,x,w,h){ x.filter='none'; x.drawImage(img,0,0,w,h); },
+    function(c,x,w,h){ x.filter='grayscale(1)'; x.drawImage(img,0,0,w,h);
+      const d=x.getImageData(0,0,w,h),p=d.data;
+      for(let i=0;i<p.length;i+=4){ const g=(p[i]*0.299+p[i+1]*0.587+p[i+2]*0.114)>140?255:0; p[i]=p[i+1]=p[i+2]=g; }
+      x.putImageData(d,0,0); }
+  ];
+  for(const md of modes){
+    for(const s of scales){
+      const c=document.createElement('canvas');
+      const w=Math.round(img.width*s), h=Math.round(img.height*s);
+      if(w<80||h<80||w*h>26000000) continue;
+      c.width=w; c.height=h;
+      const x=c.getContext('2d',{willReadFrequently:true});
+      if(!x) continue;
+      try{ md(c,x,w,h); }catch(e){ continue; }
+      let r=tryCanvas(c,reader); if(r) return r;
+      r=tryCanvas(c,reader2); if(r) return r;
+      // 旋转 90/180/270（条码横竖都能认）
+      for(const ang of [90,180,270]){
+        const rc=document.createElement('canvas');
+        if(ang===90||ang===270){ rc.width=h; rc.height=w; } else { rc.width=w; rc.height=h; }
+        const rx=rc.getContext('2d');
+        rx.translate(rc.width/2,rc.height/2); rx.rotate(ang*Math.PI/180); rx.drawImage(c,-w/2,-h/2);
+        r=tryCanvas(rc,reader); if(r) return r;
+      }
+    }
+  }
+  return null;
 }
 
 /* ---- 历史 ---- */
@@ -478,17 +567,33 @@ $('maskFile').onclick=()=>$('pick').click();
     status('HTTPS REQUIRED',true);
     return;
   }
-  try{
-    codeReader=new ZXing.BrowserMultiFormatReader();
-    const hints=new Map();
-    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
-      ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,
-      ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.CODABAR,
-      ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417
-    ]);
-    hints.set(ZXing.DecodeHintType.TRY_HARDER,false);
-    codeReader.setHints(hints);
-  }catch(e){}
+  function boot(){
+    if(window.ZXing){
+      try{
+        codeReader=new ZXing.BrowserMultiFormatReader();
+        const hints=new Map();
+        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
+          ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,
+          ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.CODABAR,
+          ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417
+        ]);
+        hints.set(ZXing.DecodeHintType.TRY_HARDER,false);
+        codeReader.setHints(hints);
+      }catch(e){ codeReader=null; }
+    }
+    if(!codeReader && !NATIVE_DETECTOR){
+      status('ENGINE LOAD FAIL',true);
+      $('maskT').textContent='识别引擎加载失败';
+      $('maskP').innerHTML='CDN 脚本被网络拦截<br>请检查网络后<b>刷新重试</b><br><br>也可直接用「图片识别」';
+      $('maskBtn').classList.remove('hide'); $('maskFile').classList.remove('hide');
+    }
+    startCamera('environment');
+  }
+  let booted=false;
+  function once(){ if(!booted){ booted=true; boot(); } }
+  window.addEventListener('zxingok',once);
+  window.addEventListener('zxingfail',once);
+  setTimeout(once,2500);
   startCamera('environment');
 })();
 
