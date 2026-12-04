@@ -2,212 +2,189 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>SCANNER // 条码识别终端</title>
-<script>
-/* ZXing 多源容错加载：主源失败自动切备用源，全部失败降级到原生 BarcodeDetector */
-(function(){
-  var SRC=[
-    'https://cdn.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js',
-    'https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/zxing-js/0.20.0/index.min.js',
-    'https://fastly.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js'
-  ];
-  var i=0, done=false;
-  window.ZXING_READY=false;
-  function next(){
-    if(done) return;
-    if(i>=SRC.length){ window.ZXING_READY=false; window.dispatchEvent(new Event('zxingfail')); return; }
-    var s=document.createElement('script');
-    s.src=SRC[i++];
-    s.onload=function(){ if(window.ZXing){ window.ZXING_READY=true; window.dispatchEvent(new Event('zxingok')); } else next(); };
-    s.onerror=next;
-    document.head.appendChild(s);
-  }
-  next();
-})();
-</script>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#020608">
+<title>SCANNER // 条码识别</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
-  --cy:#00f0ff;--cy2:#00a2ff;--gr:#39ff14;--rd:#ff2d55;
-  --bg:#03070d;--panel:rgba(0,240,255,.06);--line:rgba(0,240,255,.22);
-  --mono:'SF Mono','Roboto Mono',Consolas,'Courier New',monospace;
+  --cy:#00f0ff; --cy2:#00a8ff; --ok:#00ff9d; --wn:#ffb020; --er:#ff3d5a;
+  --bg:#020608; --panel:rgba(4,16,20,.82); --line:rgba(0,240,255,.22);
+  --mono:'SFMono-Regular',Consolas,'Roboto Mono','DejaVu Sans Mono',monospace;
 }
-html,body{height:100%;overflow:hidden;background:var(--bg);font-family:var(--mono);color:#d8f6ff}
-body{user-select:none}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--cy);
+  font-family:var(--mono);user-select:none;-webkit-user-select:none}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+.mirror{transform:scaleX(-1)}
 
-/* ===== 背景网格 + 光晕 ===== */
-.bg{position:fixed;inset:0;z-index:0;
+/* ---------- HUD 叠层 ---------- */
+.bg{position:fixed;inset:0;pointer-events:none;z-index:2;
   background:
-    radial-gradient(900px 600px at 50% -10%,rgba(0,162,255,.18),transparent 60%),
-    radial-gradient(700px 500px at 50% 110%,rgba(0,240,255,.12),transparent 60%),
-    linear-gradient(rgba(0,240,255,.035) 1px,transparent 1px) 0 0/100% 42px,
-    linear-gradient(90deg,rgba(0,240,255,.035) 1px,transparent 1px) 0 0/42px 100%,
-    var(--bg);
-  animation:bgshift 20s linear infinite}
-@keyframes bgshift{to{background-position:0 420px,420px 0,0 0,0 0,0 0}}
-.scanline-bg{position:fixed;inset:0;z-index:1;pointer-events:none;
-  background:linear-gradient(180deg,transparent,rgba(0,240,255,.05) 50%,transparent);
-  height:180px;animation:bgscan 7s linear infinite}
-@keyframes bgscan{0%{transform:translateY(-200px)}100%{transform:translateY(110vh)}}
+   linear-gradient(rgba(0,240,255,.045) 1px,transparent 1px) 0 0/100% 42px,
+   linear-gradient(90deg,rgba(0,240,255,.045) 1px,transparent 1px) 0 0/42px 100%;
+  animation:bd 9s linear infinite;opacity:.55}
+@keyframes bd{to{background-position:0 420px,420px 0}}
+.scanline-bg{position:fixed;inset:0;pointer-events:none;z-index:2;
+  background:linear-gradient(180deg,transparent,rgba(0,240,255,.08) 48%,rgba(0,240,255,.14) 50%,transparent);
+  height:26%;animation:sl 6.5s cubic-bezier(.4,0,.6,1) infinite}
+@keyframes sl{0%{transform:translateY(-40%)}100%{transform:translateY(420%)}}
+.vignette{position:fixed;inset:0;pointer-events:none;z-index:3;
+  background:radial-gradient(ellipse 46% 34% at 50% 46%,transparent 40%,rgba(0,3,5,.55) 72%,rgba(0,3,5,.93) 100%)}
 
-/* ===== 视频 ===== */
-#video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:2;opacity:0;transition:opacity .6s}
-#video.on{opacity:1}
-.vignette{position:fixed;inset:0;z-index:3;pointer-events:none;
-  background:radial-gradient(circle at 50% 42%,transparent 30%,rgba(3,7,13,.72) 78%,rgba(3,7,13,.96))}
-
-/* ===== HUD 四角 ===== */
-.hud{position:fixed;inset:0;z-index:5;pointer-events:none}
-.corner{position:absolute;width:64px;height:64px;border:2px solid var(--cy);opacity:.85;
-  box-shadow:0 0 14px rgba(0,240,255,.35)}
-.corner::after{content:'';position:absolute;width:8px;height:8px;background:var(--cy);box-shadow:0 0 10px var(--cy)}
-.tl{top:16px;left:16px;border-right:0;border-bottom:0;border-radius:6px 0 0 0}
-.tl::after{top:-3px;left:-3px}
-.tr{top:16px;right:16px;border-left:0;border-bottom:0;border-radius:0 6px 0 0}
-.tr::after{top:-3px;right:-3px}
-.bl{bottom:16px;left:16px;border-right:0;border-top:0;border-radius:0 0 0 6px}
-.bl::after{bottom:-3px;left:-3px}
-.br{bottom:16px;right:16px;border-left:0;border-top:0;border-radius:0 0 6px 0}
-.br::after{bottom:-3px;right:-3px}
-
-/* ===== 取景框 ===== */
-.frame{position:fixed;z-index:6;left:50%;top:42%;transform:translate(-50%,-50%);
-  width:min(76vw,340px);height:min(38vh,190px);pointer-events:none}
-.frame .box{position:absolute;inset:0;border:1px solid var(--line);border-radius:8px;
-  box-shadow:0 0 0 9999px rgba(3,7,13,.42),0 0 24px rgba(0,240,255,.14) inset}
-.frame .tick{position:absolute;width:14px;height:14px;border:2px solid var(--cy);opacity:.9}
-.frame .t1{top:-2px;left:-2px;border-right:0;border-bottom:0}
-.frame .t2{top:-2px;right:-2px;border-left:0;border-bottom:0}
-.frame .t3{bottom:-2px;left:-2px;border-right:0;border-top:0}
-.frame .t4{bottom:-2px;right:-2px;border-left:0;border-top:0}
-.laser{position:absolute;left:6px;right:6px;top:8px;height:2px;
+/* ---------- 取景框 ---------- */
+.hud{position:fixed;inset:0;z-index:5;pointer-events:none;display:flex;align-items:center;justify-content:center}
+.frame{position:relative;width:76vw;height:38vw;max-width:430px;max-height:215px;min-height:120px;
+  transition:.25s}
+.frame .box{position:absolute;inset:0;border:1px solid rgba(0,240,255,.35);border-radius:3px;
+  box-shadow:0 0 40px rgba(0,240,255,.09) inset,0 0 18px rgba(0,240,255,.12)}
+.corner{position:absolute;width:20px;height:20px;border:2px solid var(--cy);z-index:6}
+.corner.tl{left:-1px;top:-1px;border-right:0;border-bottom:0}
+.corner.tr{right:-1px;top:-1px;border-left:0;border-bottom:0}
+.corner.bl{left:-1px;bottom:-1px;border-right:0;border-top:0}
+.corner.br{right:-1px;bottom:-1px;border-left:0;border-top:0}
+.tick{position:absolute;width:7px;height:7px;border-radius:50%;background:rgba(0,240,255,.5)}
+.tick.t1{left:50%;top:-3px;transform:translateX(-50%)}
+.tick.t2{left:50%;bottom:-3px;transform:translateX(-50%)}
+.tick.t3{top:50%;left:-3px;transform:translateY(-50%)}
+.tick.t4{top:50%;right:-3px;transform:translateY(-50%)}
+.laser{position:absolute;left:3%;right:3%;top:8%;height:2px;border-radius:2px;
   background:linear-gradient(90deg,transparent,var(--cy),transparent);
-  box-shadow:0 0 12px var(--cy),0 0 26px var(--cy2);animation:laser 2.1s cubic-bezier(.4,0,.2,1) infinite}
-@keyframes laser{0%,100%{top:8px;opacity:.2}50%{top:calc(100% - 10px);opacity:1}}
-.frame.hit .box{border-color:var(--gr);box-shadow:0 0 0 9999px rgba(3,7,13,.3),0 0 30px rgba(57,255,20,.25) inset}
-.frame.hit .laser{background:linear-gradient(90deg,transparent,var(--gr),transparent);box-shadow:0 0 14px var(--gr)}
+  box-shadow:0 0 14px var(--cy),0 0 30px var(--cy2);animation:lz 2.1s ease-in-out infinite}
+@keyframes lz{0%,100%{top:10%}50%{top:88%}}
+.frame.hit .box{border-color:var(--ok);box-shadow:0 0 50px rgba(0,255,157,.16) inset,0 0 26px rgba(0,255,157,.3)}
+.frame.hit .corner{border-color:var(--ok)}
+.frame.hit .laser{background:linear-gradient(90deg,transparent,var(--ok),transparent);box-shadow:0 0 14px var(--ok)}
+.frame.paused .laser{animation-play-state:paused;opacity:.35}
 
-/* ===== 顶栏 ===== */
-.top{position:fixed;top:0;left:0;right:0;z-index:8;padding:14px 74px 26px;
-  background:linear-gradient(180deg,rgba(3,7,13,.9),transparent);
-  display:flex;flex-direction:column;align-items:center;gap:5px;pointer-events:none}
-.top h1{font-size:13px;letter-spacing:.34em;font-weight:600;color:#eafdff;
-  text-shadow:0 0 12px rgba(0,240,255,.6)}
-.top .st{font-size:9.5px;letter-spacing:.2em;color:var(--cy);opacity:.85;display:flex;align-items:center;gap:6px}
-.dot{width:6px;height:6px;border-radius:50%;background:var(--cy);box-shadow:0 0 8px var(--cy);animation:blink 1.3s infinite}
-.dot.warn{background:var(--rd);box-shadow:0 0 8px var(--rd);animation:none}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:.2}}
+/* ---------- 顶栏 ---------- */
+.top{position:fixed;top:0;left:0;right:0;z-index:7;padding:14px 16px 0;
+  display:flex;flex-direction:column;gap:5px;pointer-events:none}
+.brand{font-size:11px;letter-spacing:4px;color:rgba(0,240,255,.5)}
+.st{display:flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:1.6px;
+  color:rgba(0,240,255,.72);text-transform:uppercase}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--cy);box-shadow:0 0 9px var(--cy);animation:bl 1.3s infinite}
+@keyframes bl{0%,100%{opacity:1}50%{opacity:.22}}
+.st.ok{color:var(--ok)} .st.ok .dot{background:var(--ok);box-shadow:0 0 9px var(--ok);animation:none}
+.st.wn{color:var(--wn)} .st.wn .dot{background:var(--wn);box-shadow:0 0 9px var(--wn)}
+.st.er{color:var(--er)} .st.er .dot{background:var(--er);box-shadow:0 0 9px var(--er);animation:none}
 
-/* ===== 底部结果面板 ===== */
-.panel{position:fixed;left:0;right:0;bottom:0;z-index:9;padding:16px 14px calc(16px + env(safe-area-inset-bottom));
-  background:linear-gradient(0deg,rgba(3,7,13,.96),rgba(3,7,13,.72) 70%,transparent);
-  backdrop-filter:blur(6px)}
-.res{position:relative;border:1px solid var(--line);border-radius:10px;padding:13px 13px 11px;
-  background:linear-gradient(135deg,rgba(0,240,255,.08),rgba(0,162,255,.03));
-  box-shadow:0 0 20px rgba(0,240,255,.1),0 -2px 0 rgba(0,240,255,.3) inset;
-  transform:translateY(140%);opacity:0;transition:transform .42s cubic-bezier(.2,.9,.2,1),opacity .3s;pointer-events:none}
-.res.on{transform:translateY(0);opacity:1;pointer-events:auto}
-.res .lb{font-size:9px;letter-spacing:.26em;color:var(--cy);opacity:.8;display:flex;justify-content:space-between}
-.res .val{cursor:pointer;user-select:all;-webkit-user-select:all;font-size:23px;font-weight:700;letter-spacing:.06em;color:#fff;margin:8px 0 3px;
-  transition:text-shadow .18s,color .18s;}
-.res .val::after{content:'TAP TO COPY';font-size:8px;letter-spacing:.2em;color:var(--cy);
-  opacity:.45;margin-left:8px;vertical-align:middle;font-weight:400;}
-.res .val.copied{color:#00ffa2;text-shadow:0 0 14px rgba(0,255,162,.6);}
-.res .val.copied::after{content:'COPIED ✓';color:#00ffa2;opacity:1;}
-  text-shadow:0 0 14px rgba(0,240,255,.5);word-break:break-all;line-height:1.25}
-.res .meta{font-size:9.5px;color:rgba(216,246,255,.5);letter-spacing:.1em;margin-bottom:11px}
-.acts{display:flex;gap:7px}
-.btn{flex:1;padding:10px 6px;border:1px solid var(--line);background:rgba(0,240,255,.07);
-  color:var(--cy);font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;border-radius:6px;
-  cursor:pointer;transition:.16s;text-transform:uppercase}
+.hint{position:fixed;left:0;right:0;top:calc(50% + 24vw + 14px);z-index:6;text-align:center;
+  font-size:9.5px;letter-spacing:2.4px;color:rgba(0,240,255,.42);pointer-events:none;padding:0 20px}
+.dbg{position:fixed;left:10px;bottom:150px;z-index:6;font-size:8.5px;letter-spacing:.6px;
+  color:rgba(0,240,255,.28);pointer-events:none;max-width:44vw;line-height:1.5;word-break:break-all}
+
+/* ---------- 结果面板 ---------- */
+.panel{position:fixed;left:0;right:0;bottom:0;z-index:12;padding:10px 10px calc(10px + env(safe-area-inset-bottom));
+  background:linear-gradient(180deg,transparent,rgba(1,6,8,.9) 22%);
+  transform:translateY(112%);transition:transform .34s cubic-bezier(.2,.9,.3,1);max-height:54vh;overflow:auto}
+.panel.up{transform:translateY(0)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 -8px 34px rgba(0,0,0,.6)}
+.res{padding:11px 12px 9px}
+.lb{display:flex;justify-content:space-between;align-items:center;font-size:9px;letter-spacing:2px;
+  color:rgba(0,240,255,.45);margin-bottom:7px}
+.lb b{color:var(--ok);font-weight:600}
+.val{font-size:19px;letter-spacing:2px;color:#e6feff;word-break:break-all;line-height:1.32;
+  cursor:pointer;padding:3px 0;user-select:all;-webkit-user-select:all;text-shadow:0 0 12px rgba(0,240,255,.28)}
+.val:active{color:var(--ok)}
+.val.copied{color:var(--ok);text-shadow:0 0 14px rgba(0,255,157,.5)}
+.meta{font-size:9px;letter-spacing:1.2px;color:rgba(0,240,255,.38);margin-top:5px;line-height:1.5}
+.acts{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.btn{flex:1;min-width:74px;padding:9px 8px;background:rgba(0,240,255,.07);color:var(--cy);
+  border:1px solid var(--line);border-radius:4px;font-family:var(--mono);font-size:10px;
+  letter-spacing:1.6px;cursor:pointer;transition:.16s;white-space:nowrap}
 .btn:active{transform:scale(.96)}
-.btn.pri{background:linear-gradient(135deg,rgba(0,240,255,.9),rgba(0,162,255,.8));color:#02090f;font-weight:700;border-color:transparent;
-  box-shadow:0 0 16px rgba(0,240,255,.4)}
-.btn.ok{border-color:var(--gr);color:var(--gr);background:rgba(57,255,20,.1)}
+.btn.pri{background:rgba(0,240,255,.15);border-color:rgba(0,240,255,.5);color:#e6feff}
+.btn.pri.done{background:rgba(0,255,157,.16);border-color:var(--ok);color:var(--ok)}
 
-/* ===== 底部工具条 ===== */
-.tools{display:flex;justify-content:center;gap:10px;margin-top:12px}
-.tb{width:42px;height:42px;border:1px solid var(--line);border-radius:9px;background:rgba(0,240,255,.06);
-  color:var(--cy);font-size:16px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.16s}
-.tb:active{transform:scale(.92);background:rgba(0,240,255,.14)}
-.tb.off{opacity:.35}
+/* 多码列表 */
+.list{margin-top:8px;display:flex;flex-direction:column;gap:5px;max-height:25vh;overflow:auto}
+.item{display:flex;align-items:center;gap:8px;padding:8px 9px;background:rgba(0,240,255,.05);
+  border:1px solid rgba(0,240,255,.14);border-radius:4px;cursor:pointer;transition:.15s}
+.item:active{transform:scale(.985)}
+.item.on{border-color:var(--ok);background:rgba(0,255,157,.1);box-shadow:0 0 14px rgba(0,255,157,.12)}
+.item .ix{font-size:8.5px;color:rgba(0,240,255,.4);flex:none;width:16px;text-align:center}
+.item .tx{flex:1;font-size:11px;letter-spacing:1.1px;color:#d8feff;word-break:break-all;line-height:1.3}
+.item.on .tx{color:var(--ok)}
+.item .cp{flex:none;font-size:8.5px;letter-spacing:1px;color:rgba(0,240,255,.42);
+  padding:4px 6px;border:1px solid rgba(0,240,255,.18);border-radius:3px}
+.item .fm{flex:none;font-size:7.5px;letter-spacing:.8px;color:rgba(0,240,255,.32)}
 
-/* ===== 启动/错误遮罩 ===== */
-.mask{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:16px;padding:30px;text-align:center;background:rgba(3,7,13,.93);backdrop-filter:blur(4px)}
-.mask hide{display:none}
-.ring{width:62px;height:62px;border:2px solid rgba(0,240,255,.15);border-top-color:var(--cy);border-radius:50%;
-  animation:spin 1s linear infinite;box-shadow:0 0 20px rgba(0,240,255,.2)}
-@keyframes spin{to{transform:rotate(360deg)}}
-.mask h2{font-size:12px;letter-spacing:.3em;font-weight:500;color:#eafdff}
-.mask p{font-size:10.5px;letter-spacing:.1em;color:rgba(216,246,255,.55);line-height:1.9;max-width:290px}
-.mask .btn{max-width:210px;flex:none;padding:11px}
-.hide{display:none!important}
-.hint{position:fixed;left:0;right:0;top:calc(42% + min(19vh,95px) + 14px);z-index:6;text-align:center;
-  font-size:9px;letter-spacing:.24em;color:rgba(0,240,255,.5);pointer-events:none}
+/* 工具条 */
+.tools{display:flex;gap:5px;margin-top:8px}
+.tb{flex:1;height:38px;display:flex;align-items:center;justify-content:center;
+  background:var(--panel);border:1px solid var(--line);border-radius:4px;color:var(--cy);
+  font-size:15px;cursor:pointer;backdrop-filter:blur(10px);transition:.15s}
+.tb:active{transform:scale(.94);background:rgba(0,240,255,.16)}
+.tb.on{border-color:var(--ok);color:var(--ok);box-shadow:0 0 12px rgba(0,255,157,.2)}
 
-/* ===== 历史 ===== */
-.hist{position:fixed;inset:0;z-index:14;background:rgba(3,7,13,.96);backdrop-filter:blur(8px);
-  padding:56px 14px 20px;display:flex;flex-direction:column;transform:translateX(100%);transition:transform .32s cubic-bezier(.2,.9,.2,1)}
-.hist.on{transform:translateX(0)}
-.hist .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
-.hist .hd b{font-size:11px;letter-spacing:.26em;color:var(--cy)}
-.list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:7px;-webkit-overflow-scrolling:touch}
-.item{border:1px solid rgba(0,240,255,.14);border-radius:7px;padding:10px;background:rgba(0,240,255,.04);animation:fi .3s}
-@keyframes fi{from{opacity:0;transform:translateX(14px)}}
-.item .c{font-size:14px;color:#fff;letter-spacing:.05em;word-break:break-all;font-weight:600}
-.item .t{font-size:8.5px;color:rgba(216,246,255,.42);letter-spacing:.12em;margin-top:5px;display:flex;justify-content:space-between}
-.item .cps{color:var(--cy);cursor:pointer;font-size:9px;letter-spacing:.14em}
-.empty{text-align:center;color:rgba(216,246,255,.35);font-size:10px;letter-spacing:.2em;padding:40px 0}
+/* 遮罩 */
+.mask{position:fixed;inset:0;z-index:30;background:rgba(1,5,7,.94);display:flex;
+  flex-direction:column;align-items:center;justify-content:center;gap:15px;padding:26px;text-align:center}
+.mask.hide{display:none}
+.ring{width:50px;height:50px;border:2px solid rgba(0,240,255,.14);border-top-color:var(--cy);
+  border-radius:50%;animation:sp .85s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.mt{font-size:11px;letter-spacing:2.6px;color:rgba(0,240,255,.7);line-height:1.9;max-width:300px}
+.mt b{color:var(--wn)}
+.mask .btn{width:100%;flex:none;padding:11px}
 
-/* 扫描成功闪白 */
-.flash{position:fixed;inset:0;z-index:30;background:#fff;opacity:0;pointer-events:none;transition:opacity .3s}
-.flash.on{opacity:.55;transition:none}
-.toast{position:fixed;left:50%;top:26%;transform:translate(-50%,-10px);z-index:31;
-  padding:8px 16px;border:1px solid var(--gr);background:rgba(57,255,20,.12);color:var(--gr);
-  font-size:10px;letter-spacing:.2em;border-radius:20px;opacity:0;transition:.24s;pointer-events:none}
+/* 历史 */
+.hist{position:fixed;inset:0;z-index:26;background:rgba(1,5,7,.96);padding:16px;
+  display:flex;flex-direction:column;gap:9px;transform:translateX(102%);transition:.3s}
+.hist.up{transform:translateX(0)}
+.hist .hd{display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:2.4px}
+.hist .list{max-height:none;flex:1;overflow:auto}
+.hrow{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid rgba(0,240,255,.14);
+  border-radius:4px;margin-bottom:5px;cursor:pointer}
+.hrow .tx{flex:1;font-size:11.5px;letter-spacing:1px;color:#d8feff;word-break:break-all}
+.hrow .tm{font-size:8px;color:rgba(0,240,255,.34);flex:none}
+
+.flash{position:fixed;inset:0;background:#fff;z-index:40;opacity:0;pointer-events:none;transition:opacity .42s}
+.flash.on{opacity:.72;transition:none}
+.toast{position:fixed;left:50%;top:26%;transform:translate(-50%,-8px);z-index:45;
+  padding:8px 18px;background:rgba(0,255,157,.14);border:1px solid var(--ok);border-radius:3px;
+  color:var(--ok);font-size:10.5px;letter-spacing:2.4px;opacity:0;pointer-events:none;transition:.22s;
+  backdrop-filter:blur(8px)}
 .toast.on{opacity:1;transform:translate(-50%,0)}
-
-/* 文件输入 */
-#file{display:none}
+input[type=file]{display:none}
 </style>
 </head>
 <body>
 
-<div class="bg"></div><div class="scanline-bg"></div>
-
-<video id="video" playsinline autoplay muted></video>
-<div class="vignette"></div>
+<video id="vid" playsinline autoplay muted></video>
+<div class="bg"></div><div class="scanline-bg"></div><div class="vignette"></div>
 
 <div class="hud">
-  <div class="corner tl"></div><div class="corner tr"></div>
-  <div class="corner bl"></div><div class="corner br"></div>
+  <div class="frame" id="frame">
+    <div class="box"></div>
+    <span class="tick t1"></span><span class="tick t2"></span>
+    <span class="tick t3"></span><span class="tick t4"></span>
+    <div class="laser"></div>
+  </div>
 </div>
 
 <div class="top">
-  <h1>SCANNER TERMINAL</h1>
-  <div class="st"><span class="dot" id="dot"></span><span id="status">INITIALIZING…</span></div>
+  <div class="brand">SCANNER v3</div>
+  <div class="st" id="st"><span class="dot"></span><span id="status">INITIALIZING…</span></div>
 </div>
 
-<div class="frame" id="frame">
-  <div class="box"></div>
-  <span class="tick t1"></span><span class="tick t2"></span>
-  <span class="tick t3"></span><span class="tick t4"></span>
-  <div class="laser"></div>
-</div>
 <div class="hint" id="hint">ALIGN BARCODE WITHIN FRAME</div>
+<div class="dbg" id="dbg"></div>
 
-<div class="panel">
-  <div class="res" id="res">
-    <div class="lb"><span>RESULT</span><span id="fmt">—</span></div>
-    <div class="val" id="val">—</div>
-    <div class="meta" id="meta">WAITING FOR SIGNAL…</div>
-    <div class="acts">
-      <button class="btn pri" id="copy">复制 COPY</button>
-      <button class="btn" id="again">继续 SCAN</button>
-      <button class="btn" id="openBtn" style="display:none">打开 OPEN</button>
+<div class="panel" id="panel">
+  <div class="card">
+    <div class="res">
+      <div class="lb"><span>RESULT</span><span><b id="fmt">—</b></span></div>
+      <div class="val" id="val" title="点击复制">—</div>
+      <div class="meta" id="meta">WAITING FOR SIGNAL…</div>
+      <div class="acts">
+        <button class="btn pri" id="copy">复制 COPY</button>
+        <button class="btn" id="again">继续 SCAN</button>
+        <button class="btn" id="openBtn" style="display:none">打开 OPEN</button>
+        <button class="btn" id="copyAll" style="display:none">复制全部</button>
+      </div>
+      <div class="list" id="list" style="display:none"></div>
     </div>
   </div>
   <div class="tools">
@@ -219,389 +196,497 @@ body{user-select:none}
   </div>
 </div>
 
-<!-- 启动 / 错误遮罩 -->
 <div class="mask" id="mask">
   <div class="ring" id="ring"></div>
-  <h2 id="maskT">ACCESSING CAMERA</h2>
-  <p id="maskP">正在请求摄像头权限<br>请点击「允许」</p>
-  <button class="btn pri hide" id="maskBtn">启动摄像头</button>
-  <button class="btn hide" id="maskFile">改用图片识别</button>
+  <div class="mt" id="maskTxt">REQUESTING CAMERA…<br><b>请允许摄像头权限</b></div>
+  <button class="btn pri hide" id="maskBtn" style="display:none">启动摄像头</button>
+  <button class="btn hide" id="maskFile" style="display:none">改用图片识别</button>
 </div>
 
-<!-- 历史 -->
 <div class="hist" id="hist">
-  <div class="hd"><b>HISTORY</b><div style="display:flex;gap:6px">
-    <button class="btn" id="hclear" style="flex:none;padding:6px 12px">清空</button>
-    <button class="tb" id="hclose" style="width:32px;height:32px;font-size:14px">✕</button>
-  </div></div>
-  <div class="list" id="list"></div>
+  <div class="hd"><b>HISTORY</b>
+    <div style="display:flex;gap:6px">
+      <button class="btn" id="hcopy" style="flex:none;padding:6px 10px">复制全部</button>
+      <button class="btn" id="hclear" style="flex:none;padding:6px 10px">清空</button>
+      <button class="tb" id="hclose" style="width:32px;height:32px;font-size:13px">✕</button>
+    </div>
+  </div>
+  <div class="list" id="hlist"></div>
 </div>
 
 <div class="flash" id="flash"></div>
 <div class="toast" id="toast">COPIED</div>
-<input type="file" id="file" accept="image/*" capture="environment">
+<input type="file" id="file" accept="image/*" capture="environment" multiple>
 
 <script>
-/* ================= 核心逻辑 ================= */
-const $ = id => document.getElementById(id);
-const video=$('video'), mask=$('mask'), res=$('res'), val=$('val'), fmt=$('fmt'), meta=$('meta');
-let codeReader=null, stream=null, facing='environment', scanning=false, paused=false, lastCode='', lastAt=0, torchOn=false;
-let rafId=null, cv=null, cvx=null, useCanvas=true, camReady=false;
-
-/* ---- 提示音 ---- */
-let actx=null;
-function beep(ok=true){
-  try{
-    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
-    const o=actx.createOscillator(), g=actx.createGain();
-    o.connect(g); g.connect(actx.destination);
-    o.type='sine'; o.frequency.value=ok?1760:440;
-    g.gain.setValueAtTime(.001,actx.currentTime);
-    g.gain.exponentialRampToValueAtTime(.22,actx.currentTime+.01);
-    g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+(ok?.16:.3));
-    o.start(); o.stop(actx.currentTime+.32);
-  }catch(e){}
-}
-function buzz(ms=30){ navigator.vibrate&&navigator.vibrate(ms); }
-
-/* ---- 状态栏 ---- */
-function status(t,warn=false){
-  $('status').textContent=t;
-  $('dot').className='dot'+(warn?' warn':'');
-}
-function toast(t){
-  const el=$('toast'); el.textContent=t; el.classList.add('on');
-  clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('on'),1200);
-}
-function flashScreen(){
-  const f=$('flash'); f.classList.add('on');
-  setTimeout(()=>f.classList.remove('on'),60);
-}
-
-/* ================= 启动摄像头 ================= */
-async function startCamera(prefer){
-  stopCamera();
-  scanning=false;
-  if(prefer) facing=prefer;
-  try{
-    status('REQUESTING PERMISSION…');
-    try{
-      stream=await Promise.race([
-        navigator.mediaDevices.getUserMedia({video:{facingMode:facing==='user'?'user':'environment',width:{ideal:1280},height:{ideal:720}},audio:false}),
-        new Promise((_,rej)=>setTimeout(()=>rej(new DOMException('timeout','TimeoutError')),12000))
-      ]);
-    }catch(e1){
-      // 降级：只指定 facingMode，再不行就完全不约束
-      try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing==='user'?true:{exact:'environment'}}}); }
-      catch(e2){ stream=await navigator.mediaDevices.getUserMedia({video:true}); }
-    }
-    video.srcObject=stream;
-    try{ await video.play(); }catch(e){}
-    try{ await new Promise(r=>setTimeout(r,120)); await video.play(); }catch(e){}
-    video.classList.add('on');
-    mask.classList.add('hide');
-    $('torch').classList.remove('off');
-    status('SCANNING…');
-    scanning=true;
-    decodeLoop();
-  }catch(err){
-    video.classList.remove('on');
-    const https=location.protocol!=='https:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1';
-    $('ring').classList.add('hide');
-    $('maskT').textContent=https?'需要 HTTPS 环境':'摄像头不可用';
-    $('maskP').innerHTML=https
-      ? '浏览器的摄像头只在安全上下文可用<br>请用 <b>https://</b> 或 localhost 打开<br><br>也可先「改用图片识别」'
-      : (err.name==='NotAllowedError'||err.name==='PermissionDeniedError')
-        ? '你拒绝了摄像头权限<br>请在地址栏权限设置里允许后重试'
-        : '未检测到可用摄像头，或已被占用<br>可改用图片识别';
-    $('maskBtn').classList.remove('hide');
-    $('maskFile').classList.remove('hide');
-    status('CAMERA OFF',true);
+/* ========== ZXing 多源容错加载 ========== */
+const CDNS=[
+ 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/zxing-browser.min.js',
+ 'https://unpkg.com/@zxing/browser@0.1.5/zxing-browser.min.js',
+ 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
+ 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js',
+ 'https://cdn.statically.io/npm/@zxing/browser@0.1.5/zxing-browser.min.js'
+];
+(function(){
+  let i=0;
+  function next(){
+    if(i>=CDNS.length){window.ENGINE_FAIL=true;window.dispatchEvent(new Event('zxingfail'));return;}
+    const s=document.createElement('script');
+    s.src=CDNS[i++];s.async=true;
+    s.onload=()=>{ (window.ZXing||window.ZXingBrowser) ?
+      (window.ZXING_READY=true,window.dispatchEvent(new Event('zxingok'))) : next(); };
+    s.onerror=next;
+    document.head.appendChild(s);
   }
-}
-function stopCamera(){
-  scanning=false;
-  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
-}
+  next();
+})();
+</script>
 
-/* ================= 识别循环 ================= */
-function decodeLoop(){
-  if(!scanning||paused){ rafId=null; return; }
-  let got=null;
+<script>
+/* ================= 核心状态 ================= */
+const $=id=>document.getElementById(id);
+const V=$('vid'),frame=$('frame'),stEl=$('st'),statusEl=$('status'),hint=$('hint'),dbg=$('dbg');
+let stream=null,torchOn=false,facing='environment',devices=[],di=0;
+let running=false,paused=false,busy=false,stopped=true;
+let reader=null,NATIVE=null,useNative=false;
+let rafId=0,lastTick=0;
+const FPS=7;                       // 每秒分析帧数（够快且不烧 CPU）
+const MIN_LEN=3;                   // 少于 3 位视为噪点
+
+/* 确认机制：同一码连续命中 N 次才弹结果，杜绝误报 */
+const HITS_NEED=2;
+let lastRaw='',hitCount=0;
+
+/* 多码池：一次扫描里累计不同条码 */
+const pool=new Map();              // text -> {text,fmt,ts,count}
+let currentKey=null;
+
+/* 历史 */
+let hist=[];
+try{hist=JSON.parse(localStorage.getItem('bc_hist')||'[]')}catch(e){hist=[]}
+
+/* ---------- 工具 ---------- */
+function setSt(t,cls){statusEl.textContent=t;stEl.className='st'+(cls?' '+cls:'')}
+function log(t){dbg.textContent=t}
+function beep(ok){
   try{
-    if(NATIVE_DETECTOR && video.readyState>=2){
-      const arr=NATIVE_DETECTOR.detect(video);
-      if(arr&&arr.length) got={text:arr[0].rawValue,format:arr[0].format||''};
-    }
-    if(!got && codeReader && video.readyState>=2){
-      // 周期性把视频帧画到 canvas 做灰度增强，抗弱光/低对比
-      if(useCanvas && video.videoWidth>0){
-        try{
-          if(!cv){ cv=document.createElement('canvas'); cvx=cv.getContext('2d',{willReadFrequently:true}); }
-          const w=cv.width=video.videoWidth, h=cv.height=video.videoHeight;
-          cvx.filter='grayscale(1) contrast(1.5)';
-          cvx.drawImage(video,0,0,w,h);
-          const r=codeReader.decodeFromCanvas(cv);
-          if(r&&r.text) got=r;
-        }catch(e){}
-      }
-      if(!got){
-        try{ const r=codeReader.decodeFromVideoElement(video); if(r&&r.text) got=r; }catch(e){}
-      }
-    }
+    const c=new (window.AudioContext||window.webkitAudioContext)();
+    const o=c.createOscillator(),g=c.createGain();
+    o.connect(g);g.connect(c.destination);
+    o.type='sine';o.frequency.value=ok?1760:440;
+    g.gain.setValueAtTime(.001,c.currentTime);
+    g.gain.exponentialRampToValueAtTime(.16,c.currentTime+.012);
+    g.gain.exponentialRampToValueAtTime(.001,c.currentTime+(ok?.16:.3));
+    o.start();o.stop(c.currentTime+.34);
+    setTimeout(()=>c.close(),500);
   }catch(e){}
-  if(got&&got.text) onResult(got.text,got.format);
-  rafId=requestAnimationFrame(decodeLoop);
 }
+function buzz(ms){try{navigator.vibrate&&navigator.vibrate(ms)}catch(e){}}
+function flashScreen(){$('flash').classList.add('on');setTimeout(()=>$('flash').classList.remove('on'),60)}
+function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('on'),1100)}
 
-/* 原生 BarcodeDetector（Android Chrome / 新版 Edge 支持，速度快且准） */
-let NATIVE_DETECTOR=null;
-if('BarcodeDetector' in window){
-  try{
-    NATIVE_DETECTOR=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','codabar','itf','qr_code','data_matrix','pdf417']});
-  }catch(e){ NATIVE_DETECTOR=null; }
-}
-
-/* ---- 识别成功 ---- */
-function onResult(text,format){
-  const now=Date.now();
-  if(text===lastCode&&now-lastAt<2500) return;
-  lastCode=text; lastAt=now;
-  scanning=false; unlocked=false;
-  beep(true); buzz(35); flashScreen();
-  $('frame').classList.add('hit');
-  setTimeout(()=>$('frame').classList.remove('hit'),700);
-  val.textContent=text;
-  fmt.textContent=(format||'BARCODE').replace('CODE_','CODE ');
-  meta.textContent=new Date().toLocaleString('zh-CN',{hour12:false})+'  ·  '+text.length+' CHARS';
-  const isUrl=/^(https?:\/\/|www\.)/i.test(text);
-  $('openBtn').style.display=isUrl?'block':'none';
-  $('openBtn').onclick=()=>{ if(isUrl) location.href=/^https?:/i.test(text)?text:'https://'+text; };
-  res.classList.add('on');
-  saveHist(text,fmt.textContent);
-}
-
-/* ================= 复制 ================= */
+/* ---------- 剪贴板（HTTP 环境降级） ---------- */
 async function copyText(t){
+  if(!t||t==='—')return false;
   try{
-    if(navigator.clipboard&&window.isSecureContext){ await navigator.clipboard.writeText(t); }
-    else{
-      const ta=document.createElement('textarea');
-      ta.value=t; ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';
-      document.body.appendChild(ta); ta.select();
-      document.execCommand('copy'); document.body.removeChild(ta);
-    }
-    return true;
-  }catch(e){ return false; }
+    if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(t);return true}
+  }catch(e){}
+  try{
+    const ta=document.createElement('textarea');
+    ta.value=t;ta.style.position='fixed';ta.style.opacity='0';ta.style.left='-9999px';
+    document.body.appendChild(ta);ta.focus();ta.select();
+    const ok=document.execCommand('copy');document.body.removeChild(ta);
+    return ok;
+  }catch(e){return false}
 }
-let cpTimer=null;
-async function doCopy(txt){
-  const t=(txt||val.textContent||'').trim();
-  if(!t||t==='—'){ toast('暂无内容'); return false; }
+async function doCopy(t,btn){
   const ok=await copyText(t);
-  if(ok){
-    beep(true); buzz(20); toast('已复制 COPIED');
-    $('copy').className='btn ok'; $('copy').textContent='已复制 ✓';
-    val.classList.add('copied');
-    clearTimeout(cpTimer);
-    cpTimer=setTimeout(()=>{
-      $('copy').className='btn pri'; $('copy').textContent='复制 COPY';
-      val.classList.remove('copied');
-    },1600);
-  }else{ beep(false); toast('复制失败，请长按手动选取'); }
+  if(ok){beep(true);buzz(18);toast('COPIED ✓');
+    if(btn){const o=btn.textContent;btn.textContent='已复制 ✓';btn.classList.add('done');
+      setTimeout(()=>{btn.textContent=o;btn.classList.remove('done')},1500)}
+    const v=$('val');v.classList.add('copied');setTimeout(()=>v.classList.remove('copied'),900);
+  }else{beep(false);toast('复制失败·请长按选取')}
   return ok;
 }
-$('copy').onclick=()=>doCopy();
-/* 点击结果文本本身即可复制 */
-val.onclick=()=>doCopy();
-/* 长按结果文本 → 系统原生选取菜单（备用） */
-let lpTimer=null;
-val.oncontextmenu=()=>{ clearTimeout(lpTimer); };
-val.ontouchstart=()=>{ lpTimer=setTimeout(()=>{ val.style.userSelect='auto'; },450); };
-val.ontouchend=val.ontouchmove=()=>{ clearTimeout(lpTimer); };
-/* 快捷键 Ctrl/Cmd + C 直接复制当前结果 */
-document.addEventListener('keydown',e=>{
-  if((e.ctrlKey||e.metaKey)&&e.key==='c'&&res.classList.contains('on')){
-    const s=window.getSelection().toString();
-    if(!s.trim()){ e.preventDefault(); doCopy(); }
-  }
-});
-$('again').onclick=()=>{
-  res.classList.remove('on'); lastCode='';
-  if(paused) togglePause();
-  scanning=true; status('SCANNING…'); decodeLoop();
-};
 
-/* ================= 工具条 ================= */
-$('flip').onclick=()=>{
-  facing=facing==='environment'?'user':'environment';
-  startCamera(facing);
-};
-$('torch').onclick=async()=>{
+/* ================= 识别引擎 ================= */
+function initEngine(){
+  if('BarcodeDetector' in window){
+    try{
+      NATIVE=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39',
+        'code_93','codabar','itf','qr_code','data_matrix','pdf417']});
+      useNative=true;log('ENGINE: native BarcodeDetector');
+    }catch(e){}
+  }
+  if(window.ZXING_READY){
+    try{
+      const Z=window.ZXing;
+      const hints=new Z.Hints();
+      hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[
+        Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,
+        Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.CODE_93,
+        Z.BarcodeFormat.CODABAR,Z.BarcodeFormat.ITF,Z.BarcodeFormat.QR_CODE,
+        Z.BarcodeFormat.DATA_MATRIX,Z.BarcodeFormat.PDF_417]);
+      hints.set(Z.DecodeHintType.TRY_HARDER,true);
+      hints.set(Z.DecodeHintType.CHARACTER_SET,'UTF-8');
+      reader=new Z.BrowserMultiFormatReader(hints);
+      log('ENGINE: ZXing'+(useNative?' + native':''));
+    }catch(e){log('ENGINE: ZXing init fail '+e.message)}
+  }
+  if(!reader&&!useNative){log('ENGINE: none yet')}
+}
+window.addEventListener('zxingok',()=>{if(!reader)initEngine()});
+
+/* --- 图像增强：灰度 + 对比拉伸（一维码只认横竖变化，降色反而更准） --- */
+function enhance(src,w,h){
+  const c=enhance.c||(enhance.c=document.createElement('canvas'));
+  const x=c.getContext('2d',{willReadFrequently:true});
+  if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+  x.drawImage(src,0,0,w,h);
   try{
-    const t=stream?.getTracks().find(x=>x.getSettings&&x.getSettings().facingMode);
-    const cap=t?.getCapabilities?.();
-    if(!cap||!cap.torch){ toast('不支持闪光灯'); return; }
-    torchOn=!torchOn;
-    await t.applyConstraints({advanced:[{torch:torchOn}]});
-    $('torch').style.color=torchOn?'#39ff14':'';
-    toast(torchOn?'闪光灯开':'闪光灯关');
-  }catch(e){ toast('闪光灯不可用'); }
-};
-$('pause').onclick=togglePause;
-function togglePause(){
-  paused=!paused;
-  $('pause').textContent=paused?'▶':'⏸';
-  $('pause').style.color=paused?'#39ff14':'';
-  if(paused){ scanning=false; status('PAUSED',true); $('hint').textContent='PAUSED · TAP ▶ TO RESUME'; }
-  else{ scanning=true; status('SCANNING…'); $('hint').textContent='ALIGN BARCODE WITHIN FRAME'; decodeLoop(); }
+    const d=x.getImageData(0,0,w,h),p=d.data;
+    for(let i=0;i<p.length;i+=4){
+      const g=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8;
+      const v=(g-128)*1.55+128;               // 对比拉伸
+      p[i]=p[i+1]=p[i+2]=v<0?0:v>255?255:v;
+    }
+    x.putImageData(d,0,0);
+  }catch(e){}
+  return c;
 }
 
-/* ---- 图片识别 ---- */
-$('pick').onclick=()=>$('file').click();
-$('file').onchange=e=>{
-  const f=e.target.files[0]; if(!f) return;
-  const img=new Image();
-  img.onload=async()=>{
-    status('DECODING…');
-    await new Promise(r=>setTimeout(r,30));
-    const r=decodeImage(img);
-    if(r){ onResult(r.text,r.format); }
-    else{ beep(false); toast('未识别到条码'); status('NO CODE FOUND',true); setTimeout(()=>status(paused?'PAUSED':'SCANNING…',paused),1600); }
-    e.target.value='';
-  };
-  img.src=URL.createObjectURL(f);
-};
-function decodeImage(img){
-  const F=[ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,
-    ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.CODABAR,
-    ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417];
-  function mkReader(hard){
+/* --- 关键：把大帧降采样到长边 1000 以内，ZXing 才认得动 --- */
+const work=document.createElement('canvas');
+const wx=work.getContext('2d',{willReadFrequently:true});
+function shrink(src,iw,ih,max){
+  const s=Math.min(1,max/Math.max(iw,ih));
+  const w=Math.max(1,Math.round(iw*s)),h=Math.max(1,Math.round(ih*s));
+  if(work.width!==w||work.height!==h){work.width=w;work.height=h}
+  wx.drawImage(src,0,0,w,h);
+  return {w,h};
+}
+
+async function decodeAny(src,iw,ih){
+  // 1) 原生（直接吃大图，最快）
+  if(useNative){
     try{
-      const r=new ZXing.BrowserMultiFormatReader();
-      const h=new Map();
-      h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,F);
-      if(hard) h.set(ZXing.DecodeHintType.TRY_HARDER,true);
-      r.setHints(h); return r;
-    }catch(e){ return null; }
-  }
-  function tryCanvas(c,reader){
-    if(!reader) return null;
-    try{ const r=reader.decodeFromCanvas(c); if(r&&r.text) return r; }catch(e){}
-    return null;
-  }
-  // 原生引擎先试（快）
-  if(NATIVE_DETECTOR){
-    try{ const a=NATIVE_DETECTOR.detect(img); if(a&&a.length) return {text:a[0].rawValue,format:a[0].format||''}; }catch(e){}
-  }
-  const reader=mkReader(true), reader2=mkReader(false);
-  const base=Math.max(img.width,img.height);
-  const scales=[1, 2, 3, 4, 1.5, 2400/base, 1200/base, 800/base].filter(v=>v>0&&v<=8);
-  const modes=[
-    function(c,x,w,h){ x.filter='grayscale(1) contrast(1.5)'; x.drawImage(img,0,0,w,h); },
-    function(c,x,w,h){ x.filter='grayscale(1) contrast(2.2) brightness(1.1)'; x.drawImage(img,0,0,w,h); },
-    function(c,x,w,h){ x.filter='none'; x.drawImage(img,0,0,w,h); },
-    function(c,x,w,h){ x.filter='grayscale(1)'; x.drawImage(img,0,0,w,h);
-      const d=x.getImageData(0,0,w,h),p=d.data;
-      for(let i=0;i<p.length;i+=4){ const g=(p[i]*0.299+p[i+1]*0.587+p[i+2]*0.114)>140?255:0; p[i]=p[i+1]=p[i+2]=g; }
-      x.putImageData(d,0,0); }
-  ];
-  for(const md of modes){
-    for(const s of scales){
-      const c=document.createElement('canvas');
-      const w=Math.round(img.width*s), h=Math.round(img.height*s);
-      if(w<80||h<80||w*h>26000000) continue;
-      c.width=w; c.height=h;
-      const x=c.getContext('2d',{willReadFrequently:true});
-      if(!x) continue;
-      try{ md(c,x,w,h); }catch(e){ continue; }
-      let r=tryCanvas(c,reader); if(r) return r;
-      r=tryCanvas(c,reader2); if(r) return r;
-      // 旋转 90/180/270（条码横竖都能认）
-      for(const ang of [90,180,270]){
-        const rc=document.createElement('canvas');
-        if(ang===90||ang===270){ rc.width=h; rc.height=w; } else { rc.width=w; rc.height=h; }
-        const rx=rc.getContext('2d');
-        rx.translate(rc.width/2,rc.height/2); rx.rotate(ang*Math.PI/180); rx.drawImage(c,-w/2,-h/2);
-        r=tryCanvas(rc,reader); if(r) return r;
+      const r=await NATIVE.detect(src);
+      if(r&&r.length){
+        const t=(r[0].rawValue||'').trim();
+        if(t.length>=MIN_LEN)return{text:t,fmt:(r[0].format||'QR').replace('_',' ').toUpperCase()};
       }
-    }
+    }catch(e){}
+  }
+  if(!reader)return null;
+  // 2) 降采样原图
+  let {w,h}=shrink(src,iw,ih,1000);
+  let r=tryZXing(0,0,w,h);
+  if(r)return r;
+  // 3) 增强版
+  const ec=enhance(work,w,h);
+  r=tryZXing(0,0,w,h);
+  if(r)return r;
+  // 4) 取景框中心区域放大再试（条码离得远/占比小时有效）
+  const fw=Math.round(w*.62),fh=Math.round(h*.46);
+  const fx=Math.round((w-fw)/2),fy=Math.round((h-fh)/2);
+  if(fw>60&&fh>40){
+    shrink(ec,fw,fh,720);
+    r=tryZXing(0,0,Math.min(fw,work.width),Math.min(fh,work.height));
+    if(r)return r;
   }
   return null;
 }
+function tryZXing(x,y,w,h){
+  try{
+    const res=reader.decodeFromCanvasRange(work,
+      new (window.ZXing.IntRange||Object)(x,x+w),
+      new (window.ZXing.IntRange||Object)(y,y+h));
+    if(res&&res.getText){const t=res.getText().trim();if(t.length>=MIN_LEN)
+      return{text:t,fmt:String(res.getBarcodeFormat&&res.getBarcodeFormat()||'?').replace('_',' ').toUpperCase()};}
+  }catch(e){}
+  return null;
+}
 
-/* ---- 历史 ---- */
-function saveHist(t,f){
-  let h=JSON.parse(localStorage.getItem('bc_hist')||'[]');
-  h=h.filter(x=>x.t!==t);
-  h.unshift({t,f,ts:Date.now()});
-  localStorage.setItem('bc_hist',JSON.stringify(h.slice(0,50)));
+/* ================= 摄像头 ================= */
+async function startCamera(){
+  stopped=false;
+  $('mask').classList.remove('hide');
+  $('ring').style.display='';$('maskTxt').style.display='';
+  $('maskBtn').style.display='none';$('maskFile').style.display='none';
+  setSt('REQUESTING PERMISSION…','wn');log('protocol='+location.protocol+' host='+location.host);
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  const cons=[
+    {video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}},audio:false},
+    {video:{facingMode:facing},audio:false},
+    {video:true,audio:false}
+  ];
+  let lastErr=null;
+  for(const c of cons){
+    try{
+      stream=await Promise.race([
+        navigator.mediaDevices.getUserMedia(c),
+        new Promise((_,rj)=>setTimeout(()=>rj(new Error('timeout')),12000))
+      ]);
+      lastErr=null;break;
+    }catch(e){lastErr=e;log('constraint fail: '+e.name+' '+e.message)}
+  }
+  if(!stream){
+    stopped=true;
+    const https=location.protocol!=='https:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1';
+    $('ring').style.display='none';
+    $('maskTxt').innerHTML=https?
+      '需要 HTTPS 才能调用摄像头<br><b>请用 https:// 访问本页</b>':
+      ('摄像头启动失败<br><b>'+(lastErr?lastErr.name:'ERROR')+'</b><br>可改用图片识别');
+    $('maskBtn').style.display='';$('maskFile').style.display='';
+    setSt(https?'HTTPS REQUIRED':'CAMERA BLOCKED','er');
+    return;
+  }
+  V.srcObject=stream;
+  try{await V.play()}catch(e){}
+  await new Promise(r=>{V.onloadedmetadata=()=>r();setTimeout(r,900)});
+  try{
+    devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+  }catch(e){}
+  const tr=stream.getVideoTracks()[0];
+  const cap=tr?tr.getCapabilities?tr.getCapabilities():{}:{};
+  torchOn=false;$('torch').classList.remove('on');
+  $('mask').classList.add('hide');
+  running=true;paused=false;stopped=false;hitCount=0;lastRaw='';
+  setSt('SCANNING · LIVE','ok');
+  hint.textContent='ALIGN BARCODE WITHIN FRAME';
+  frame.classList.remove('paused');
+  log('cam '+ (cap.width?cap.width+'x'+cap.height:'?') +' facing='+facing+' native='+useNative+' zxing='+!!reader);
+  loop(0);
+}
+
+function loop(ts){
+  rafId=requestAnimationFrame(loop);
+  if(!running||paused||busy)return;
+  if(ts-lastTick < 1000/FPS)return;
+  lastTick=ts;
+  if(V.readyState<2||!V.videoWidth)return;
+  busy=true;
+  const iw=V.videoWidth,ih=V.videoHeight;
+  decodeAny(V,iw,ih).then(r=>{
+    if(r)onHit(r);else onMiss();
+  }).catch(()=>{}).finally(()=>{busy=false});
+}
+
+function onHit(r){
+  frame.classList.add('hit');
+  if(r.text===lastRaw){
+    hitCount++;
+    if(hitCount>=HITS_NEED&&!panelLocked)showResult(r);
+  }else{lastRaw=r.text;hitCount=1}
+}
+function onMiss(){
+  frame.classList.remove('hit');
+  hitCount=0;lastRaw='';
+}
+
+/* ================= 结果展示 ================= */
+let panelLocked=false;   // 结果面板锁定时仍继续扫（可累积多码），但不抢焦点
+function showResult(r){
+  const key=r.text;
+  pool.set(key,{text:r.text,fmt:r.fmt,ts:Date.now(),count:(pool.get(key)?.count||0)+1});
+  currentKey=key;
+  addHist(r.text,r.fmt);
+  beep(true);buzz([14,40,14]);flashScreen();
+  renderPanel();
+  $('panel').classList.add('up');
+  hint.textContent='TAP A CODE TO COPY';
+  // 连续扫描模式：不暂停，1.2s 后可再次弹提示音（限频）
+  const now=Date.now();
+  if(now-(showResult._t||0)>1200){showResult._t=now}
+  else{showResult._t=now}
+}
+function renderPanel(){
+  const arr=[...pool.values()].sort((a,b)=>b.ts-a.ts);
+  const cur=pool.get(currentKey)||arr[0];
+  $('fmt').textContent=cur.fmt;
+  $('val').textContent=cur.text;
+  $('meta').textContent=cur.text.length+' 位 · '+new Date(cur.ts).toLocaleTimeString('zh-CN',{hour12:false})
+    +(arr.length>1?' · 共 '+arr.length+' 个码':'');
+  $('openBtn').style.display=/^(https?|ftp):\/\//i.test(cur.text)?'':'none';
+  const L=$('list');
+  if(arr.length>1){
+    L.style.display='';$('copyAll').style.display='';
+    L.innerHTML=arr.map((it,i)=>
+      `<div class="item${it.text===currentKey?' on':''}" data-k="${encodeURIComponent(it.text)}">
+         <span class="ix">${i+1}</span>
+         <span class="tx">${it.text.replace(/[<>&]/g,s=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[s]))}</span>
+         <span class="fm">${it.fmt}</span>
+         <span class="cp">复制</span>
+       </div>`).join('');
+    L.querySelectorAll('.item').forEach(el=>{
+      el.onclick=()=>{
+        const k=decodeURIComponent(el.dataset.k);
+        const it=pool.get(k);if(!it)return;
+        currentKey=k;
+        beep(true);buzz(12);
+        renderPanel();
+      };
+      el.querySelector('.cp').onclick=e=>{e.stopPropagation();doCopy(decodeURIComponent(el.dataset.k),el.querySelector('.cp'))};
+    });
+  }else{L.style.display='none';$('copyAll').style.display='none'}
+}
+
+/* ================= 历史 ================= */
+function addHist(t,f){
+  hist=hist.filter(h=>h.t!==t);
+  hist.unshift({t,f,ts:Date.now()});
+  hist=hist.slice(0,50);
+  try{localStorage.setItem('bc_hist',JSON.stringify(hist))}catch(e){}
   renderHist();
 }
 function renderHist(){
-  const h=JSON.parse(localStorage.getItem('bc_hist')||'[]');
-  const el=$('list');
-  el.innerHTML=h.length?h.map(x=>`<div class="item">
-    <div class="c">${x.t.replace(/</g,'&lt;')}</div>
-    <div class="t"><span>${new Date(x.ts).toLocaleString('zh-CN',{hour12:false})}</span><span>${x.f}</span>
-    <span class="cps" data-c="${x.t.replace(/"/g,'&quot;')}">复制</span></div></div>`).join('')
-    :'<div class="empty">NO RECORDS</div>';
-  el.querySelectorAll('.cps').forEach(s=>s.onclick=async()=>{ await copyText(s.dataset.c); toast('已复制 COPIED'); });
+  const L=$('hlist');
+  if(!hist.length){L.innerHTML='<div class="meta">暂无记录</div>';return}
+  L.innerHTML=hist.map(h=>
+    `<div class="hrow" data-t="${encodeURIComponent(h.t)}">
+       <span class="tx">${h.t.replace(/[<>&]/g,s=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[s]))}</span>
+       <span class="fm" style="font-size:7.5px;color:rgba(0,240,255,.32)">${h.f}</span>
+       <span class="tm">${new Date(h.ts).toLocaleTimeString('zh-CN',{hour12:false})}</span>
+       <span class="cp" style="font-size:8.5px;padding:4px 6px;border:1px solid rgba(0,240,255,.18);border-radius:3px;color:rgba(0,240,255,.5)">复制</span>
+     </div>`).join('');
+  L.querySelectorAll('.hrow').forEach(el=>{
+    const t=decodeURIComponent(el.dataset.t);
+    el.onclick=()=>{doCopy(t);};
+    el.querySelector('.cp').onclick=e=>{e.stopPropagation();doCopy(t,e.target)};
+  });
 }
-$('histBtn').onclick=()=>{ renderHist(); $('hist').classList.add('on'); scanning=false; };
-$('hclose').onclick=()=>{ $('hist').classList.remove('on'); if(!paused){scanning=true;decodeLoop();} };
-$('hclear').onclick=()=>{ localStorage.removeItem('bc_hist'); renderHist(); };
 
-/* ---- 遮罩按钮 ---- */
-$('maskBtn').onclick=()=>{ $('maskBtn').classList.add('hide'); $('maskFile').classList.add('hide'); startCamera(facing); };
+/* ================= 交互绑定 ================= */
+$('val').onclick=()=>doCopy(pool.get(currentKey)?.text||$('val').textContent,$('copy'));
+$('val').addEventListener('touchend',function(e){
+  if(this._lp){e.preventDefault();doCopy(pool.get(currentKey)?.text||this.textContent,$('copy'))}
+},{passive:false});
+let lpT=0;
+$('val').addEventListener('touchstart',()=>{lpT=0;this._lp=true;
+  lpT=setTimeout(()=>{this._lp=false},450)},{passive:true});
+
+$('copy').onclick=()=>doCopy(pool.get(currentKey)?.text,$('copy'));
+$('copyAll').onclick=()=>doCopy([...pool.values()].map(v=>v.text).join('\n'),$('copyAll'));
+$('openBtn').onclick=()=>{const t=pool.get(currentKey)?.text;if(t)window.open(/^https?:/i.test(t)?t:'https://'+t,'_blank')};
+$('again').onclick=()=>{
+  pool.clear();currentKey=null;lastRaw='';hitCount=0;
+  $('panel').classList.remove('up');
+  hint.textContent='ALIGN BARCODE WITHIN FRAME';
+  frame.classList.remove('hit');
+  if(paused){paused=false;running=true;$('pause').classList.remove('on');frame.classList.remove('paused');setSt('SCANNING · LIVE','ok');loop(0)}
+};
+$('pause').onclick=function(){
+  paused=!paused;
+  this.classList.toggle('on',paused);
+  frame.classList.toggle('paused',paused);
+  if(paused){running=false;setSt('PAUSED','wn');hint.textContent='PAUSED · TAP ⏸ TO RESUME'}
+  else{running=true;lastTick=0;setSt('SCANNING · LIVE','ok');hint.textContent='ALIGN BARCODE WITHIN FRAME';loop(0)}
+};
+$('torch').onclick=async function(){
+  const tr=stream&&stream.getVideoTracks()[0];
+  if(!tr||!tr.applyConstraints)return toast('不支持闪光灯');
+  try{
+    torchOn=!torchOn;
+    await tr.applyConstraints({advanced:[{torch:torchOn}]});
+    this.classList.toggle('on',torchOn);
+  }catch(e){torchOn=false;this.classList.remove('on');toast('闪光灯不可用')}
+};
+$('flip').onclick=async function(){
+  facing=facing==='environment'?'user':'environment';
+  V.classList.toggle('mirror',facing==='user');
+  this.style.transform=facing==='user'?'scaleX(-1)':'';
+  setSt('SWITCHING…','wn');
+  await startCamera();
+};
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=async function(){
+  const fs=[...this.files||[]];if(!fs.length)return;
+  if(!reader&&!useNative)initEngine();
+  $('mask').classList.remove('hide');$('ring').style.display='';
+  $('maskTxt').innerHTML='ANALYZING…<br><b>正在识别图片</b>';
+  $('maskBtn').style.display='none';$('maskFile').style.display='none';
+  setSt('ANALYZING IMAGE','wn');
+  let got=0;pool.clear();currentKey=null;
+  for(const f of fs){
+    try{
+      const bm=await createImageBitmap(f);
+      const c=document.createElement('canvas');
+      const x=c.getContext('2d',{willReadFrequently:true});
+      // 多尺度 + 旋转，覆盖远距离/横竖条码
+      const scales=[1,.75,.55,.4,.3,.22,.16];
+      const rots=[0,90,270,180];
+      outer:
+      for(const rt of rots){
+        const swap=(rt%180!==0);
+        for(const s of scales){
+          let w=swap?bm.height:bm.width, h=swap?bm.width:bm.height;
+          w=Math.round(w*s);h=Math.round(h*s);
+          if(Math.max(w,h)<220)break;
+          c.width=w;c.height=h;
+          x.save();x.clearRect(0,0,w,h);x.translate(w/2,h/2);
+          x.rotate(rt*Math.PI/180);x.scale(s,s);
+          x.drawImage(bm,-bm.width/2,-bm.height/2);x.restore();
+          let r=null;
+          if(useNative){
+            try{
+              const nr=await NATIVE.detect(c);
+              if(nr&&nr.length&&(nr[0].rawValue||'').length>=MIN_LEN)
+                r={text:nr[0].rawValue.trim(),fmt:(nr[0].format||'QR').replace('_',' ').toUpperCase()};
+            }catch(e){}
+          }
+          if(!r&&reader){
+            shrink(c,w,h,1000);r=tryZXing(0,0,work.width,work.height);
+            if(!r){enhance(work,work.width,work.height);r=tryZXing(0,0,work.width,work.height);}
+          }
+          if(r){
+            if(!pool.has(r.text)){pool.set(r.text,{...r,ts:Date.now(),count:1});currentKey=r.text;got++;addHist(r.text,r.fmt)}
+            if(rt===0&&s>=.75)break outer;   // 正常朝向已命中，省时间
+          }
+        }
+      }
+      bm.close&&bm.close();
+    }catch(e){log('img fail '+e.message)}
+  }
+  this.value='';
+  $('mask').classList.add('hide');
+  if(got){renderPanel();$('panel').classList.add('up');showResult({text:currentKey,fmt:pool.get(currentKey).fmt});
+    toast('识别 '+pool.size+' 个码');setSt(got?'IMAGE OK':'ANALYZING','ok')}
+  else{beep(false);toast('未识别到条码');setSt('NO CODE FOUND','er');
+    hint.textContent='换个角度/更近一点再试';}
+};
+$('histBtn').onclick=()=>{renderHist();$('hist').classList.add('up')};
+$('hclose').onclick=()=>$('hist').classList.remove('up');
+$('hclear').onclick=()=>{hist=[];try{localStorage.removeItem('bc_hist')}catch(e){};renderHist()};
+$('hcopy').onclick=()=>{if(hist.length)doCopy(hist.map(h=>h.t).join('\n'),$('hcopy'))};
+$('maskBtn').onclick=()=>startCamera();
 $('maskFile').onclick=()=>$('pick').click();
 
-/* ================= 初始化 ================= */
-(function init(){
-  const ok=window.isSecureContext||location.hostname==='localhost'||location.hostname==='127.0.0.1';
-  if(!navigator.mediaDevices||!ok){
-    $('ring').classList.add('hide');
-    $('maskT').textContent='需 HTTPS 才能调摄像头';
-    $('maskP').innerHTML='当前为 <b>'+location.protocol+'</b> 非安全上下文<br>摄像头已被浏览器禁用<br><br>解决：用 https 或 localhost 打开<br>也可直接用「图片识别」';
-    $('maskBtn').classList.remove('hide'); $('maskFile').classList.remove('hide');
-    status('HTTPS REQUIRED',true);
-    return;
+/* Ctrl/Cmd+C 快捷复制 */
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key==='c'){
+    const s=window.getSelection().toString();
+    if(!s&&currentKey){e.preventDefault();doCopy(pool.get(currentKey).text,$('copy'))}
   }
-  function boot(){
-    if(window.ZXing){
-      try{
-        codeReader=new ZXing.BrowserMultiFormatReader();
-        const hints=new Map();
-        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
-          ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,
-          ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.CODABAR,
-          ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417
-        ]);
-        hints.set(ZXing.DecodeHintType.TRY_HARDER,false);
-        codeReader.setHints(hints);
-      }catch(e){ codeReader=null; }
-    }
-    if(!codeReader && !NATIVE_DETECTOR){
-      status('ENGINE LOAD FAIL',true);
-      $('maskT').textContent='识别引擎加载失败';
-      $('maskP').innerHTML='CDN 脚本被网络拦截<br>请检查网络后<b>刷新重试</b><br><br>也可直接用「图片识别」';
-      $('maskBtn').classList.remove('hide'); $('maskFile').classList.remove('hide');
-    }
-    startCamera('environment');
-  }
-  let booted=false;
-  function once(){ if(!booted){ booted=true; boot(); } }
-  window.addEventListener('zxingok',once);
-  window.addEventListener('zxingfail',once);
-  setTimeout(once,2500);
-  startCamera('environment');
-})();
-
-/* 页面隐藏时暂停省电 */
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){ scanning=false; }
-  else if(!paused&&!res.classList.contains('on')){ scanning=true; decodeLoop(); }
+  if(e.key==='Escape'){$('panel').classList.remove('up');$('hist').classList.remove('up')}
 });
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){running=false}
+  else if(!paused&&stream){running=true;lastTick=0;loop(0)}
+});
+
+/* ---------- 启动 ---------- */
+(function boot(){
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){
+    $('ring').style.display='none';
+    $('maskTxt').innerHTML='当前环境无法调用摄像头<br><b>请用 https:// 访问</b>';
+    $('maskBtn').style.display='';$('maskFile').style.display='';
+    setSt('HTTPS REQUIRED','er');log('no getUserMedia, proto='+location.protocol);
+  }
+  initEngine();
+  renderHist();
+  if(window.ENGINE_FAIL&&!useNative){log('WARN: 识别引擎CDN全部加载失败')}
+  startCamera();
+})();
 </script>
 </body>
 </html>
